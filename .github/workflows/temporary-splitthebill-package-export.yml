@@ -1,0 +1,57 @@
+name: Temporary SplitTheBill dependency export
+
+on:
+  push:
+    paths:
+      - .github/workflows/temporary-splitthebill-package-export.yml
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  export:
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download existing Maven packages
+        env:
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import os
+          from pathlib import Path
+          from urllib.request import Request, urlopen
+          from urllib.error import HTTPError
+
+          base = 'https://maven.pkg.github.com/hees-k/forked_libraries'
+          credentials = (os.environ['GH_ACTOR'] + ':' + os.environ['GH_TOKEN']).encode()
+          authorization = 'Basic ' + base64.b64encode(credentials).decode()
+          packages = [('flowlayoutmanager', '1.0.0'), ('expandablelayout', '1.0.7'), ('currency-picker-android', '1.0.2')]
+          for name, version in packages:
+              relative = Path('io/github/hees-k') / name / version
+              target = Path('maven') / relative
+              target.mkdir(parents=True, exist_ok=True)
+              for extension in ('pom', 'aar', 'module'):
+                  filename = name + '-' + version + '.' + extension
+                  request = Request(base + '/' + str(relative / filename), headers={'Authorization': authorization})
+                  try:
+                      with urlopen(request, timeout=30) as response:
+                          data = response.read()
+                      (target / filename).write_bytes(data)
+                      print(filename + ': downloaded ' + str(len(data)) + ' bytes')
+                  except HTTPError as error:
+                      if extension == 'module' and error.code == 404:
+                          continue
+                      raise RuntimeError(filename + ': HTTP ' + str(error.code)) from None
+          PY
+      - name: Store dependency files for local verification
+        uses: actions/upload-artifact@v7
+        with:
+          name: splitthebill-maven-dependencies
+          path: maven/
+          retention-days: 1
+          if-no-files-found: error
